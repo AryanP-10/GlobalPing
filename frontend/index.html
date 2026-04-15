@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GlobalPing — Multi-Location Latency Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+<style>
+:root {
+  --bg:        #090b0f;
+  --bg2:       #0d1117;
+  --bg3:       #121820;
+  --border:    #1e2a38;
+  --border2:   #243040;
+  --cyan:      #00e5ff;
+  --cyan-dim:  #00b8d9;
+  --green:     #39ff14;
+  --red:       #ff2d55;
+  --yellow:    #ffd60a;
+  --purple:    #a78bfa;
+  --text:      #c8d8e8;
+  --text-dim:  #6b8299;
+  --text-mute: #3a4a5a;
+  --mono:      'Space Mono', monospace;
+  --sans:      'Syne', sans-serif;
+  --glow:      0 0 20px rgba(0,229,255,0.15);
+  --glow-g:    0 0 20px rgba(57,255,20,0.15);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ── SCROLLBARS ── */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: var(--bg2); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* ── LAYOUT ── */
+#app {
+  display: grid;
+  grid-template-rows: 56px 1fr;
+  grid-template-columns: 280px 1fr 320px;
+  height: 100vh;
+  gap: 0;
+}
+
+/* ── HEADER ── */
+#header {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg2);
+  z-index: 100;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.logo-icon {
+  width: 32px; height: 32px;
+  background: var(--cyan);
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  display: flex; align-items: center; justify-content: center;
+  animation: pulse-hex 3s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes pulse-hex {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0,229,255,0.4); }
+  50%       { box-shadow: 0 0 0 8px rgba(0,229,255,0); }
+}
+
+.logo-text {
+  font-family: var(--sans);
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: -0.5px;
+  color: white;
+}
+.logo-text span { color: var(--cyan); }
+
+.header-stats {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+}
+
+.hstat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.hstat-val {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--cyan);
+  line-height: 1;
+}
+.hstat-lbl {
+  font-size: 9px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-top: 2px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+#status-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--text-mute);
+  transition: background 0.3s;
+}
+#status-dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); animation: blink 2s ease-in-out infinite; }
+#status-dot.error { background: var(--red); }
+
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+#status-text { font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+
+/* ── SIDEBAR LEFT (URL Management) ── */
+#sidebar-left {
+  border-right: 1px solid var(--border);
+  background: var(--bg2);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-header {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel-title {
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* ── URL INPUT ── */
+#url-form {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.url-input-wrap {
+  position: relative;
+}
+
+#url-input {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 8px 10px;
+  outline: none;
+  border-radius: 2px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+#url-input:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan), var(--glow);
+}
+#url-input::placeholder { color: var(--text-mute); }
+
+.btn-group {
+  display: flex;
+  gap: 6px;
+}
+
+.btn {
+  flex: 1;
+  padding: 7px 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  border: none;
+  cursor: pointer;
+  border-radius: 2px;
+  transition: all 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.btn-primary {
+  background: var(--cyan);
+  color: var(--bg);
+}
+.btn-primary:hover { background: white; }
+.btn-primary:active { transform: scale(0.98); }
+
+.btn-secondary {
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid var(--border2);
+}
+.btn-secondary:hover { border-color: var(--cyan); color: var(--cyan); }
+
+/* ── URL LIST ── */
+#url-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.url-item {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+  position: relative;
+}
+.url-item:hover { background: var(--bg3); }
+.url-item.active { background: rgba(0,229,255,0.06); }
+.url-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 2px;
+  background: var(--cyan);
+}
+
+.url-item-host {
+  font-size: 12px;
+  color: white;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 4px;
+}
+
+.url-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.url-latency {
+  font-size: 11px;
+  font-weight: 700;
+}
+.latency-good  { color: var(--green); }
+.latency-ok    { color: var(--yellow); }
+.latency-bad   { color: var(--red); }
+
+.url-status-badge {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.badge-ok   { background: rgba(57,255,20,0.12); color: var(--green); }
+.badge-err  { background: rgba(255,45,85,0.12); color: var(--red); }
+.badge-idle { background: rgba(107,130,153,0.12); color: var(--text-dim); }
+
+.url-remove {
+  position: absolute;
+  right: 10px; top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  color: var(--text-mute);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.url-item:hover .url-remove { opacity: 1; }
+.url-remove:hover { color: var(--red); }
+
+/* ── EMPTY STATE ── */
+.empty-state {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--text-mute);
+}
+.empty-icon { font-size: 32px; margin-bottom: 12px; opacity: 0.4; }
+.empty-text { font-size: 11px; line-height: 1.6; }
+
+/* ── QUICK ADD PRESETS ── */
+.presets {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+}
+.presets-label {
+  font-size: 9px;
+  color: var(--text-mute);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+}
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.preset-chip {
+  font-size: 9px;
+  padding: 3px 7px;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  color: var(--text-dim);
+  cursor: pointer;
+  border-radius: 2px;
+  transition: all 0.15s;
+  font-family: var(--mono);
+}
+.preset-chip:hover {
+  border-color: var(--cyan-dim);
+  color: var(--cyan);
+}
+
+/* ── CENTER (Map + Charts) ── */
+#center {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ── MAP ── */
+#map-container {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+#map {
+  width: 100%;
+  height: 100%;
+  background: var(--bg) !important;
+}
+
+.leaflet-tile-pane { filter: brightness(0.3) saturate(0.4) hue-rotate(180deg); }
+.leaflet-container { background: #05080c !important; }
+
+.map-overlay {
+  position: absolute;
+  top: 12px; left: 12px;
+  z-index: 1000;
+  background: rgba(9,11,15,0.9);
+  border: 1px solid var(--border2);
+  backdrop-filter: blur(8px);
+  padding: 10px 14px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.map-overlay-title {
+  font-size: 9px;
+  color: var(--text-mute);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 6px;
+}
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.legend-dot { width: 8px; height: 8px; border-radius: 50%; }
+.legend-label { font-size: 10px; color: var(--text-dim); }
+
+/* ── CHART ROW ── */
+#chart-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 180px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.chart-panel {
+  padding: 10px 14px 6px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+.chart-panel:last-child { border-right: none; }
+.chart-label {
+  font-size: 9px;
+  color: var(--text-mute);
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+.chart-canvas-wrap { flex: 1; min-height: 0; position: relative; }
+
+/* ── RIGHT PANEL (Probe Results) ── */
+#sidebar-right {
+  border-left: 1px solid var(--border);
+  background: var(--bg2);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#probe-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.probe-card {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+  cursor: default;
+}
+.probe-card:hover { background: var(--bg3); }
+
+.probe-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.probe-location {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.probe-flag { font-size: 14px; line-height: 1; }
+.probe-name {
+  font-size: 11px;
+  color: white;
+  font-weight: 700;
+  font-family: var(--sans);
+}
+
+.probe-latency {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.probe-timing-bar {
+  display: flex;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--bg);
+  margin-bottom: 5px;
+  gap: 1px;
+}
+.bar-dns   { background: #7c5cbf; }
+.bar-tcp   { background: #00d4ff; }
+.bar-tls   { background: #ff6b35; }
+.bar-ttfb  { background: #39ff14; }
+.bar-rest  { background: #2a3a4a; }
+
+.probe-timing-details {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr;
+  gap: 2px;
+}
+.timing-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.timing-val {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
+}
+.timing-lbl {
+  font-size: 8px;
+  color: var(--text-mute);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-top: 1px;
+}
+
+.probe-card.error-state .probe-name { color: var(--red); }
+.probe-card.error-state .probe-latency { color: var(--red); font-size: 11px; }
+.probe-error-msg { font-size: 9px; color: var(--red); opacity: 0.7; }
+
+/* ── TARGET INFO PANEL ── */
+#target-info {
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg3);
+  flex-shrink: 0;
+}
+.target-info-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.info-cell-label { font-size: 9px; color: var(--text-mute); text-transform: uppercase; letter-spacing: 0.5px; }
+.info-cell-val { font-size: 11px; color: var(--text); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── SPLASH / LOADING ── */
+#splash {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  transition: opacity 0.5s, visibility 0.5s;
+}
+#splash.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+
+.splash-hex {
+  width: 64px; height: 64px;
+  background: var(--cyan);
+  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  animation: spin-hex 1.5s linear infinite;
+  margin-bottom: 24px;
+}
+@keyframes spin-hex { to { transform: rotate(360deg); } }
+
+.splash-text { font-family: var(--sans); font-weight: 800; font-size: 20px; color: white; letter-spacing: -0.5px; }
+.splash-sub  { font-size: 11px; color: var(--text-mute); margin-top: 8px; letter-spacing: 2px; text-transform: uppercase; }
+
+/* ── TOAST ── */
+#toast-container {
+  position: fixed;
+  bottom: 20px; right: 20px;
+  z-index: 9998;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  padding: 10px 14px;
+  font-size: 11px;
+  max-width: 280px;
+  border-radius: 2px;
+  animation: slide-in 0.3s ease;
+  pointer-events: auto;
+}
+.toast.success { border-left: 3px solid var(--green); }
+.toast.error   { border-left: 3px solid var(--red); }
+.toast.info    { border-left: 3px solid var(--cyan); }
+@keyframes slide-in { from { transform: translateX(20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+/* ── PULSE ANIMATION (new result) ── */
+@keyframes result-flash {
+  0%  { background: rgba(0,229,255,0.08); }
+  100%{ background: transparent; }
+}
+.probe-card.flash { animation: result-flash 0.6s ease; }
+
+/* ── MAP MARKERS ── */
+.custom-marker {
+  border: none !important;
+  background: none !important;
+}
+.marker-dot {
+  width: 12px; height: 12px;
+  border-radius: 50%;
+  border: 2px solid;
+  position: relative;
+}
+.marker-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: 0.3;
+  animation: ripple 2s ease-out infinite;
+}
+@keyframes ripple {
+  0%  { transform: scale(1); opacity: 0.3; }
+  100%{ transform: scale(2.5); opacity: 0; }
+}
+
+/* ── SCAN LINE EFFECT ── */
+#app::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.03) 2px,
+    rgba(0,0,0,0.03) 4px
+  );
+  pointer-events: none;
+  z-index: 10000;
+}
+
+/* ── LOADING INDICATOR ── */
+.probing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  color: var(--cyan);
+  font-size: 10px;
+}
+.probing-dots span {
+  animation: dot-bounce 1.4s ease infinite;
+  display: inline-block;
+}
+.probing-dots span:nth-child(2) { animation-delay: 0.2s; }
+.probing-dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes dot-bounce { 0%,80%,100%{transform:scale(0)} 40%{transform:scale(1)} }
+
+/* ── NO URL SELECTED STATE ── */
+.no-url-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-mute);
+  padding: 20px;
+  text-align: center;
+}
+.no-url-icon { font-size: 36px; opacity: 0.2; }
+.no-url-text { font-size: 11px; line-height: 1.6; }
+</style>
+</head>
+<body>
+
+<!-- SPLASH -->
+<div id="splash">
+  <div class="splash-hex"></div>
+  <div class="splash-text">Global<span style="color:var(--cyan)">Ping</span></div>
+  <div class="splash-sub">Connecting to probe network...</div>
+</div>
+
+<!-- TOAST -->
+<div id="toast-container"></div>
+
+<!-- APP LAYOUT -->
+<div id="app">
+
+  <!-- HEADER -->
+  <header id="header">
+    <div class="logo">
+      <div class="logo-icon"></div>
+      <div class="logo-text">Global<span>Ping</span></div>
+      <div style="font-size:9px;color:var(--text-mute);letter-spacing:2px;text-transform:uppercase;margin-left:4px">Multi-Location Latency Monitor</div>
+    </div>
+    <div class="header-stats">
+      <div class="hstat"><div class="hstat-val" id="h-probes">8</div><div class="hstat-lbl">Probes</div></div>
+      <div class="hstat"><div class="hstat-val" id="h-monitors">0</div><div class="hstat-lbl">Monitored</div></div>
+      <div class="hstat"><div class="hstat-val" id="h-avg">—</div><div class="hstat-lbl">Avg ms</div></div>
+      <div class="hstat"><div class="hstat-val" id="h-checks">0</div><div class="hstat-lbl">Checks</div></div>
+    </div>
+    <div class="header-right">
+      <div id="status-dot"></div>
+      <div id="status-text">Connecting</div>
+    </div>
+  </header>
+
+  <!-- SIDEBAR LEFT -->
+  <aside id="sidebar-left">
+    <div class="panel-header">
+      <span class="panel-title">Monitored URLs</span>
+      <span id="url-count" style="font-size:10px;color:var(--text-mute)">0 URLs</span>
+    </div>
+
+    <div id="url-form">
+      <div class="input-group">
+        <input id="url-input" type="text" placeholder="example.com or https://..." autocomplete="off" spellcheck="false">
+        <div class="btn-group">
+          <button class="btn btn-primary" id="btn-monitor">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><circle cx="5" cy="5" r="4" stroke="currentColor" stroke-width="1.5"/><circle cx="5" cy="5" r="1.5" fill="currentColor"/></svg>
+            Monitor
+          </button>
+          <button class="btn btn-secondary" id="btn-probe-once">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5h6M6 3l2 2-2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            Probe
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="url-list">
+      <div class="empty-state" id="empty-urls">
+        <div class="empty-icon">📡</div>
+        <div class="empty-text">No URLs monitored yet.<br>Add one above to start.</div>
+      </div>
+    </div>
+
+    <div class="presets">
+      <div class="presets-label">Quick Add</div>
+      <div class="preset-chips">
+        <span class="preset-chip" data-url="https://google.com">google.com</span>
+        <span class="preset-chip" data-url="https://github.com">github.com</span>
+        <span class="preset-chip" data-url="https://cloudflare.com">cloudflare.com</span>
+        <span class="preset-chip" data-url="https://amazon.com">amazon.com</span>
+        <span class="preset-chip" data-url="https://wikipedia.org">wikipedia.org</span>
+        <span class="preset-chip" data-url="https://netflix.com">netflix.com</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- CENTER (Map + Charts) -->
+  <main id="center">
+    <div id="map-container">
+      <div id="map"></div>
+      <div class="map-overlay">
+        <div class="map-overlay-title">Latency Scale</div>
+        <div class="legend-row"><div class="legend-dot" style="background:#39ff14"></div><div class="legend-label">&lt; 100ms — Excellent</div></div>
+        <div class="legend-row"><div class="legend-dot" style="background:#ffd60a"></div><div class="legend-label">100–250ms — Good</div></div>
+        <div class="legend-row"><div class="legend-dot" style="background:#ff6b35"></div><div class="legend-label">250–500ms — Fair</div></div>
+        <div class="legend-row"><div class="legend-dot" style="background:#ff2d55"></div><div class="legend-label">&gt; 500ms — Poor</div></div>
+      </div>
+    </div>
+
+    <div id="chart-row">
+      <div class="chart-panel">
+        <div class="chart-label">Latency History (ms)</div>
+        <div class="chart-canvas-wrap"><canvas id="latency-chart"></canvas></div>
+      </div>
+      <div class="chart-panel">
+        <div class="chart-label">Timing Breakdown (ms)</div>
+        <div class="chart-canvas-wrap"><canvas id="breakdown-chart"></canvas></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- RIGHT PANEL -->
+  <aside id="sidebar-right">
+    <div class="panel-header">
+      <span class="panel-title">Probe Results</span>
+      <span id="last-updated" style="font-size:9px;color:var(--text-mute)">—</span>
+    </div>
+
+    <div id="probe-list">
+      <div class="no-url-state" id="no-url-msg">
+        <div class="no-url-icon">🌐</div>
+        <div class="no-url-text">Select a URL from the left panel<br>or add one to start probing.</div>
+      </div>
+    </div>
+
+    <div id="target-info">
+      <div class="panel-title" style="margin-bottom:8px">Target Info</div>
+      <div class="target-info-grid">
+        <div>
+          <div class="info-cell-label">IP Address</div>
+          <div class="info-cell-val" id="tgt-ip">—</div>
+        </div>
+        <div>
+          <div class="info-cell-label">Server</div>
+          <div class="info-cell-val" id="tgt-server">—</div>
+        </div>
+        <div>
+          <div class="info-cell-label">ISP / Org</div>
+          <div class="info-cell-val" id="tgt-isp">—</div>
+        </div>
+        <div>
+          <div class="info-cell-label">Location</div>
+          <div class="info-cell-val" id="tgt-loc">—</div>
+        </div>
+        <div>
+          <div class="info-cell-label">Response</div>
+          <div class="info-cell-val" id="tgt-status">—</div>
+        </div>
+        <div>
+          <div class="info-cell-label">Size</div>
+          <div class="info-cell-val" id="tgt-size">—</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+// ─────────────────────────────────────────────
+//  STATE
+// ─────────────────────────────────────────────
+const state = {
+  urls: [],
+  activeUrl: null,
+  results: {},          // url -> latest aggregate result
+  history: {},          // url -> array of results
+  probeLocations: [],
+  totalChecks: 0,
+  mapMarkers: {},
+  probing: false,
+};
+
+// ─────────────────────────────────────────────
+//  SOCKET.IO
+// ─────────────────────────────────────────────
+const socket = io('/', { transports: ['websocket', 'polling'] });
+
+socket.on('connect', () => {
+  setStatus('connected', 'Live');
+  toast('Connected to GlobalPing network', 'success');
+  hideSplash();
+});
+
+socket.on('disconnect', () => {
+  setStatus('error', 'Disconnected');
+});
+
+socket.on('connect_error', () => {
+  setStatus('error', 'Error');
+  hideSplash();
+});
+
+socket.on('probe_locations', ({ locations }) => {
+  state.probeLocations = locations;
+  renderProbeCards(null);
+});
+
+socket.on('monitored_urls', ({ urls }) => {
+  state.urls = urls;
+  renderUrlList();
+  document.getElementById('h-monitors').textContent = urls.length;
+  document.getElementById('url-count').textContent = `${urls.length} URL${urls.length !== 1 ? 's' : ''}`;
+});
+
+socket.on('url_added', ({ url, existing }) => {
+  if (!existing) toast(`Monitoring: ${getDomain(url)}`, 'success');
+  else toast(`Already monitoring: ${getDomain(url)}`, 'info');
+  state.activeUrl = url;
+  renderUrlList();
+});
+
+socket.on('url_removed', ({ url }) => {
+  delete state.results[url];
+  delete state.history[url];
+  if (state.activeUrl === url) {
+    state.activeUrl = null;
+    renderProbeCards(null);
+    clearCharts();
+  }
+  toast(`Removed: ${getDomain(url)}`, 'info');
+});
+
+socket.on('probe_result', (data) => {
+  const { url } = data;
+  state.results[url] = data;
+
+  if (!state.history[url]) state.history[url] = [];
+  state.history[url].unshift(data);
+  if (state.history[url].length > 60) state.history[url].pop();
+
+  state.totalChecks++;
+  document.getElementById('h-checks').textContent = state.totalChecks;
+
+  // Update URL list item
+  renderUrlListItem(url);
+  updateMapMarkers(data);
+
+  if (state.activeUrl === url || state.activeUrl === null) {
+    if (state.activeUrl === null) state.activeUrl = url;
+    renderProbeCards(data);
+    updateCharts(url);
+    updateTargetInfo(data);
+    document.getElementById('last-updated').textContent = 'Now';
+  }
+
+  // Update global avg
+  const allLatencies = Object.values(state.results)
+    .map(r => r.avg_latency)
+    .filter(l => l > 0);
+  if (allLatencies.length > 0) {
+    const avg = Math.round(allLatencies.reduce((a, b) => a + b) / allLatencies.length);
+    document.getElementById('h-avg').textContent = `${avg}ms`;
+  }
+});
+
+socket.on('probe_start', ({ url }) => {
+  state.probing = true;
+  showProbingState();
+});
+
+socket.on('probe_error', ({ url, error }) => {
+  toast(`Error: ${error}`, 'error');
+});
+
+socket.on('history_data', ({ url, history }) => {
+  state.history[url] = history;
+  if (url === state.activeUrl) updateCharts(url);
+});
+
+// ─────────────────────────────────────────────
+//  MAP SETUP
+// ─────────────────────────────────────────────
+const map = L.map('map', {
+  center: [20, 10],
+  zoom: 2,
+  zoomControl: false,
+  attributionControl: false,
+  minZoom: 1, maxZoom: 6,
+});
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  opacity: 0.7,
+}).addTo(map);
+
+// Probe location markers
+const PROBE_DEFS = [
+  {id:"us-east",lat:40.7128,lon:-74.0060,name:"New York",flag:"🇺🇸"},
+  {id:"us-west",lat:34.0522,lon:-118.2437,name:"Los Angeles",flag:"🇺🇸"},
+  {id:"eu-west",lat:51.5074,lon:-0.1278,name:"London",flag:"🇬🇧"},
+  {id:"eu-central",lat:50.1109,lon:8.6821,name:"Frankfurt",flag:"🇩🇪"},
+  {id:"ap-south",lat:19.0760,lon:72.8777,name:"Mumbai",flag:"🇮🇳"},
+  {id:"ap-east",lat:35.6762,lon:139.6503,name:"Tokyo",flag:"🇯🇵"},
+  {id:"ap-southeast",lat:1.3521,lon:103.8198,name:"Singapore",flag:"🇸🇬"},
+  {id:"sa-east",lat:-23.5505,lon:-46.6333,name:"São Paulo",flag:"🇧🇷"},
+];
+
+const mapMarkers = {};
+
+PROBE_DEFS.forEach(p => {
+  const el = document.createElement('div');
+  el.className = 'custom-marker';
+  el.innerHTML = `<div class="marker-dot" id="mdot-${p.id}" style="background:#1e2a38;border-color:#3a4a5a;color:#3a4a5a"></div>`;
+
+  const icon = L.divIcon({ html: el.outerHTML, iconSize: [12,12], iconAnchor: [6,6] });
+  const marker = L.marker([p.lat, p.lon], { icon })
+    .addTo(map)
+    .bindTooltip(`${p.flag} ${p.name}`, { className: 'leaflet-tooltip-dark', sticky: true });
+  mapMarkers[p.id] = marker;
+});
+
+function updateMapMarkers(data) {
+  if (!data.probes) return;
+  data.probes.forEach(probe => {
+    const latency = probe.timing.total_ms;
+    const color = latencyColor(latency, !!probe.error);
+    const marker = mapMarkers[probe.probe.id];
+    if (marker) {
+      const el = document.createElement('div');
+      el.className = 'custom-marker';
+      el.innerHTML = `<div class="marker-dot" style="background:${color}33;border-color:${color};color:${color}"></div>`;
+      marker.setIcon(L.divIcon({ html: el.outerHTML, iconSize:[12,12], iconAnchor:[6,6] }));
+      marker.setTooltipContent(`${probe.probe.flag} ${probe.probe.name}<br>${probe.error ? '✗ ' + probe.error : Math.round(latency) + 'ms'}`);
+    }
+  });
+}
+
+// ─────────────────────────────────────────────
+//  CHARTS
+// ─────────────────────────────────────────────
+Chart.defaults.color = '#6b8299';
+Chart.defaults.font.family = "'Space Mono', monospace";
+Chart.defaults.font.size = 9;
+
+const chartConfig = {
+  responsive: true,
+  maintainAspectRatio: false,
+  plugins: { legend: { display: false }, tooltip: { enabled: true } },
+  animation: { duration: 300 },
+};
+
+const latencyCtx = document.getElementById('latency-chart').getContext('2d');
+const breakdownCtx = document.getElementById('breakdown-chart').getContext('2d');
+
+const latencyChart = new Chart(latencyCtx, {
+  type: 'line',
+  data: { labels: [], datasets: [] },
+  options: {
+    ...chartConfig,
+    scales: {
+      x: { display: false },
+      y: {
+        grid: { color: '#1e2a38' },
+        ticks: { color: '#6b8299' },
+        beginAtZero: true,
+      }
+    },
+    elements: { point: { radius: 2 }, line: { tension: 0.3, borderWidth: 1.5 } },
+  }
+});
+
+const breakdownChart = new Chart(breakdownCtx, {
+  type: 'bar',
+  data: {
+    labels: PROBE_DEFS.map(p => p.name.split(',')[0].substring(0,6)),
+    datasets: [
+      { label: 'DNS',  data: Array(8).fill(0), backgroundColor: '#7c5cbf' },
+      { label: 'TCP',  data: Array(8).fill(0), backgroundColor: '#00d4ff' },
+      { label: 'TLS',  data: Array(8).fill(0), backgroundColor: '#ff6b35' },
+      { label: 'TTFB', data: Array(8).fill(0), backgroundColor: '#39ff14' },
+    ]
+  },
+  options: {
+    ...chartConfig,
+    scales: {
+      x: { stacked: true, grid: { display: false }, ticks: { color: '#6b8299', maxRotation: 0 } },
+      y: { stacked: true, grid: { color: '#1e2a38' }, ticks: { color: '#6b8299' }, beginAtZero: true }
+    },
+    plugins: {
+      legend: {
+        display: true,
+        position: 'right',
+        labels: { boxWidth: 8, padding: 6, color: '#6b8299', font: { size: 8 } }
+      }
+    }
+  }
+});
+
+function updateCharts(url) {
+  const history = state.history[url] || [];
+  const latest = state.results[url];
+
+  // Latency history chart — show top 3 probes
+  if (history.length > 0) {
+    const probeIds = ['us-east','eu-west','ap-south'];
+    const colors = ['#00e5ff','#a78bfa','#ff6b35'];
+    const labels = history.slice(0,20).reverse().map((_, i) => i);
+
+    latencyChart.data.labels = labels;
+    latencyChart.data.datasets = probeIds.map((pid, i) => ({
+      label: pid,
+      data: history.slice(0,20).reverse().map(h => {
+        const p = h.probes?.find(p => p.probe.id === pid);
+        return p ? p.timing.total_ms : null;
+      }),
+      borderColor: colors[i],
+      backgroundColor: colors[i] + '11',
+      fill: i === 0,
+    }));
+    latencyChart.update('none');
+  }
+
+  // Breakdown chart
+  if (latest?.probes) {
+    const ordered = PROBE_DEFS.map(d => latest.probes.find(p => p.probe.id === d.id));
+    breakdownChart.data.datasets[0].data = ordered.map(p => p?.timing.dns_ms || 0);
+    breakdownChart.data.datasets[1].data = ordered.map(p => p?.timing.tcp_ms || 0);
+    breakdownChart.data.datasets[2].data = ordered.map(p => p?.timing.tls_ms || 0);
+    breakdownChart.data.datasets[3].data = ordered.map(p => p?.timing.ttfb_ms || 0);
+    breakdownChart.update('none');
+  }
+}
+
+function clearCharts() {
+  latencyChart.data.labels = [];
+  latencyChart.data.datasets = [];
+  latencyChart.update();
+  breakdownChart.data.datasets.forEach(d => d.data = Array(8).fill(0));
+  breakdownChart.update();
+}
+
+// ─────────────────────────────────────────────
+//  PROBE CARDS RENDER
+// ─────────────────────────────────────────────
+function renderProbeCards(data) {
+  const list = document.getElementById('probe-list');
+  const noMsg = document.getElementById('no-url-msg');
+
+  if (!data) {
+    list.innerHTML = '';
+    list.appendChild(noMsg);
+    noMsg.style.display = 'flex';
+    return;
+  }
+  noMsg.style.display = 'none';
+
+  const probes = data.probes || [];
+
+  // Sort by latency
+  const sorted = [...probes].sort((a, b) => {
+    if (a.error && !b.error) return 1;
+    if (!a.error && b.error) return -1;
+    return (a.timing.total_ms || 9999) - (b.timing.total_ms || 9999);
+  });
+
+  list.innerHTML = '';
+  sorted.forEach((probe, idx) => {
+    const card = document.createElement('div');
+    card.className = 'probe-card' + (probe.error ? ' error-state' : '');
+    card.id = `pcard-${probe.probe.id}`;
+
+    if (!probe.error) {
+      const t = probe.timing;
+      const total = t.total_ms || 1;
+      const dnsW  = Math.min(100, (t.dns_ms  / total) * 100);
+      const tcpW  = Math.min(100, (t.tcp_ms  / total) * 100);
+      const tlsW  = Math.min(100, (t.tls_ms  / total) * 100);
+      const ttfbW = Math.min(100, (t.ttfb_ms / total) * 100);
+      const restW = Math.max(0, 100 - dnsW - tcpW - tlsW - ttfbW);
+
+      card.innerHTML = `
+        <div class="probe-card-top">
+          <div class="probe-location">
+            <span class="probe-flag">${probe.probe.flag}</span>
+            <span class="probe-name">${probe.probe.name}</span>
+          </div>
+          <span class="probe-latency ${latencyClass(t.total_ms)}">${Math.round(t.total_ms)}ms</span>
+        </div>
+        <div class="probe-timing-bar">
+          <div class="bar-dns"  style="width:${dnsW}%"></div>
+          <div class="bar-tcp"  style="width:${tcpW}%"></div>
+          <div class="bar-tls"  style="width:${tlsW}%"></div>
+          <div class="bar-ttfb" style="width:${ttfbW}%"></div>
+          <div class="bar-rest" style="flex:1"></div>
+        </div>
+        <div class="probe-timing-details">
+          <div class="timing-cell"><div class="timing-val" style="color:#7c5cbf">${t.dns_ms}</div><div class="timing-lbl">DNS</div></div>
+          <div class="timing-cell"><div class="timing-val" style="color:#00d4ff">${t.tcp_ms}</div><div class="timing-lbl">TCP</div></div>
+          <div class="timing-cell"><div class="timing-val" style="color:#ff6b35">${t.tls_ms}</div><div class="timing-lbl">TLS</div></div>
+          <div class="timing-cell"><div class="timing-val" style="color:#39ff14">${t.ttfb_ms}</div><div class="timing-lbl">TTFB</div></div>
+        </div>`;
+    } else {
+      card.innerHTML = `
+        <div class="probe-card-top">
+          <div class="probe-location">
+            <span class="probe-flag">${probe.probe.flag}</span>
+            <span class="probe-name">${probe.probe.name}</span>
+          </div>
+          <span class="probe-latency">✗ ERR</span>
+        </div>
+        <div class="probe-error-msg">${probe.error}</div>`;
+    }
+
+    list.appendChild(card);
+    // Flash animation
+    setTimeout(() => { card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 600); }, idx * 30);
+  });
+}
+
+function showProbingState() {
+  const list = document.getElementById('probe-list');
+  list.innerHTML = `<div class="probing-indicator">
+    Probing <span class="probing-dots"><span>.</span><span>.</span><span>.</span></span>
+  </div>`;
+}
+
+function updateTargetInfo(data) {
+  const geo = data.geo || {};
+  const firstProbe = data.probes?.[0] || {};
+  document.getElementById('tgt-ip').textContent     = firstProbe.ip || '—';
+  document.getElementById('tgt-server').textContent = firstProbe.server || '—';
+  document.getElementById('tgt-isp').textContent    = (geo.isp || geo.org || '—').substring(0,24);
+  document.getElementById('tgt-loc').textContent    = geo.city && geo.country ? `${geo.city}, ${geo.country}` : '—';
+  document.getElementById('tgt-status').textContent = firstProbe.status ? `HTTP ${firstProbe.status}` : '—';
+  document.getElementById('tgt-size').textContent   = firstProbe.bytes ? formatBytes(firstProbe.bytes) : '—';
+}
+
+// ─────────────────────────────────────────────
+//  URL LIST RENDER
+// ─────────────────────────────────────────────
+function renderUrlList() {
+  const list = document.getElementById('url-list');
+  const empty = document.getElementById('empty-urls');
+
+  if (state.urls.length === 0) {
+    list.innerHTML = '';
+    list.appendChild(empty);
+    return;
+  }
+  empty.style.display = 'none';
+  list.innerHTML = '';
+  state.urls.forEach(url => {
+    list.appendChild(createUrlItem(url));
+  });
+}
+
+function createUrlItem(url) {
+  const div = document.createElement('div');
+  div.className = 'url-item' + (state.activeUrl === url ? ' active' : '');
+  div.id = `uitem-${btoa(url).replace(/=/g,'')}`;
+  div.dataset.url = url;
+
+  const result = state.results[url];
+  const latency = result?.avg_latency;
+  const hasError = result?.error_count > 0;
+  const domain = getDomain(url);
+
+  div.innerHTML = `
+    <div class="url-item-host">${domain}</div>
+    <div class="url-item-meta">
+      <span class="url-latency ${latency ? latencyClass(latency) : ''}">${latency ? Math.round(latency) + 'ms' : '—'}</span>
+      <span class="url-status-badge ${result ? (hasError ? 'badge-err' : 'badge-ok') : 'badge-idle'}">${result ? (hasError ? 'ERR' : 'OK') : 'IDLE'}</span>
+    </div>
+    <button class="url-remove" title="Stop monitoring">✕</button>`;
+
+  div.addEventListener('click', (e) => {
+    if (e.target.closest('.url-remove')) {
+      socket.emit('remove_url', { url });
+      return;
+    }
+    state.activeUrl = url;
+    document.querySelectorAll('.url-item').forEach(el => el.classList.remove('active'));
+    div.classList.add('active');
+    if (state.results[url]) {
+      renderProbeCards(state.results[url]);
+      updateCharts(url);
+      updateTargetInfo(state.results[url]);
+    }
+    socket.emit('get_history_req', { url });
+  });
+  return div;
+}
+
+function renderUrlListItem(url) {
+  const existing = document.querySelector(`[data-url="${url}"]`);
+  if (existing) {
+    const newItem = createUrlItem(url);
+    existing.replaceWith(newItem);
+  } else {
+    renderUrlList();
+  }
+}
+
+// ─────────────────────────────────────────────
+//  UI ACTIONS
+// ─────────────────────────────────────────────
+document.getElementById('btn-monitor').addEventListener('click', () => {
+  const url = document.getElementById('url-input').value.trim();
+  if (!url) return;
+  socket.emit('add_url', { url });
+  document.getElementById('url-input').value = '';
+});
+
+document.getElementById('btn-probe-once').addEventListener('click', () => {
+  const url = document.getElementById('url-input').value.trim();
+  if (!url) { toast('Enter a URL to probe', 'error'); return; }
+  showProbingState();
+  document.getElementById('no-url-msg').style.display = 'none';
+  socket.emit('ping_once', { url });
+});
+
+document.getElementById('url-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('btn-monitor').click();
+});
+
+document.querySelectorAll('.preset-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.getElementById('url-input').value = chip.dataset.url;
+    document.getElementById('btn-monitor').click();
+  });
+});
+
+// ─────────────────────────────────────────────
+//  HELPERS
+// ─────────────────────────────────────────────
+function getDomain(url) {
+  try { return new URL(url.startsWith('http') ? url : 'https://'+url).hostname; }
+  catch { return url; }
+}
+
+function latencyClass(ms) {
+  if (!ms || ms <= 0) return '';
+  if (ms < 100)  return 'latency-good';
+  if (ms < 300)  return 'latency-ok';
+  return 'latency-bad';
+}
+
+function latencyColor(ms, isError) {
+  if (isError) return '#ff2d55';
+  if (ms < 100)  return '#39ff14';
+  if (ms < 250)  return '#ffd60a';
+  if (ms < 500)  return '#ff6b35';
+  return '#ff2d55';
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return bytes + 'B';
+  if (bytes < 1048576) return (bytes/1024).toFixed(1) + 'KB';
+  return (bytes/1048576).toFixed(1) + 'MB';
+}
+
+function setStatus(type, text) {
+  const dot  = document.getElementById('status-dot');
+  const label = document.getElementById('status-text');
+  dot.className = type;
+  label.textContent = text;
+}
+
+function toast(message, type = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  document.getElementById('toast-container').appendChild(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+function hideSplash() {
+  setTimeout(() => {
+    document.getElementById('splash').classList.add('hidden');
+  }, 800);
+}
+
+// Fallback: hide splash after 3s regardless
+setTimeout(hideSplash, 3000);
+</script>
+
+<!-- Leaflet tooltip dark style -->
+<style>
+.leaflet-tooltip-dark {
+  background: rgba(9,11,15,0.95) !important;
+  border: 1px solid #1e2a38 !important;
+  color: #c8d8e8 !important;
+  font-family: 'Space Mono', monospace !important;
+  font-size: 10px !important;
+  padding: 4px 8px !important;
+  border-radius: 2px !important;
+  box-shadow: none !important;
+}
+.leaflet-tooltip-dark::before { display: none !important; }
+.leaflet-control-attribution { display: none; }
+</style>
+</body>
+</html>
